@@ -20,6 +20,9 @@ use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::io::Read;
 
+/// Spacing between live range requests.
+const COURTESY_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
+
 /// Where the bytes come from. `Http` issues real range requests; `Bytes`
 /// serves an in-memory archive so the parser can be tested without a network.
 #[derive(Debug)]
@@ -83,6 +86,10 @@ impl Source {
                 Ok(bytes[start..end].to_vec())
             }
             Self::Http { url, agent } => {
+                // Reading a whole part means one request per section. leginfo
+                // is a public service with no published quota, so requests are
+                // spaced rather than fired as fast as the socket allows.
+                std::thread::sleep(COURTESY_DELAY);
                 let mut last = None;
                 for attempt in 0..4u32 {
                     if attempt > 0 {

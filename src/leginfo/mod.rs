@@ -76,6 +76,18 @@ impl Archive {
         Ok(tables::operative(&self.sections()?, law_code, part))
     }
 
+    /// The raw CAML bytes for one section, as stored.
+    pub fn raw_text(&self, section: &Section) -> Result<Vec<u8>> {
+        anyhow::ensure!(
+            !section.lob.is_empty(),
+            "{} carries no text member",
+            section.citation()
+        );
+        self.zip
+            .read(&section.lob)
+            .with_context(|| format!("reading {} for {}", section.lob, section.citation()))
+    }
+
     /// One section's text, fetched by the range its row points at.
     pub fn text(&self, section: &Section) -> Result<caml::Content> {
         anyhow::ensure!(

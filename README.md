@@ -139,6 +139,67 @@ continuation is marked `⤷` rather than printed as a second `(2)`.
 A range that stops short parses cleanly right up to the cut and yields a section
 quietly missing its tail, so a root element that opens must be seen to close.
 
+## Obligations
+
+The extractor is `aion-doe`'s, with California's vocabulary. That is not a
+cosmetic swap:
+
+```
+Cal. Educ. Code Part 30 — 401 sections read
+  paragraphs          : 2413
+  unresolved sequences: 10 (0.41%)
+  obligation atoms    : 1932 (1692 binding, 735 inherited, 51 definitions skipped)
+  unclassified bearer : 738 (38.2%)
+  ambiguous bearer    : 250 (12.9%) — the subject named more than one actor
+  cite federal law    : 178
+  force  : {"MAY": 234, "MUST": 1569, "MUST NOT": 123, "SHOULD": 6}
+```
+
+**`shall` is the workhorse.** Federal regulations were rewritten into `must`
+decades ago; the Education Code was not. 1,569 MUST against 234 MAY — a reader
+tuned on the CFR would report a body of law with almost no obligations in it.
+
+**The actors are different people.** No Secretary, no institution. A local
+educational agency, a SELPA, a county office, the State Board, the
+Superintendent, an IEP team, a parent, a community advisory committee, a
+program specialist, and — in California's own words — an *individual with
+exceptional needs*.
+
+**Disjunctive subjects are the limitation this corpus exposes.** § 56156 says
+"a … regional center for the developmentally disabled, **or public agency**
+shall …" — the duty falls on all of them, and nearest-the-modal can only report
+one. Every such atom is flagged, 250 of 1,932, so the choice is visible rather
+than trusted. Most of the 38.2% unclassified is genuinely impersonal — "nothing
+in this section shall be construed", "these services" — where inventing an
+actor would invent a duty.
+
+## The join, which the statute makes for you
+
+**178 atoms cite federal law in their own text**, and those citations are the
+seam between this repo and `aion-doe`:
+
+```
+Cal. Educ. Code § 56040.3(a)    MUST   local educational agency   34 CFR 300.105
+Cal. Educ. Code § 56040.6(a)(3) MUST   local educational agency   34 CFR 300.324
+Cal. Educ. Code § 56040.6(d)    MUST   unclassified               20 U.S.C. 1400, 34 CFR 300.320, 34 CFR 300.328
+Cal. Educ. Code § 56043(f)(2)   MUST   individual with exceptional needs  34 CFR 300.323
+```
+
+Each of those federal sections is already read, derived and signed by
+`aion-doe`. One duty, two halves, and the state half names the federal one.
+
+## Working offline
+
+```sh
+selpa-aion capture --out snapshots   # 401 sections, ~3 min, 2.0 MB on disk
+selpa-aion sweep                     # derive across all of Part 30
+selpa-aion sweep --unclassified      # subject phrases no pattern matched
+selpa-aion sweep --bearer selpa      # atoms bound to one actor
+```
+
+`capture` costs 401 range requests, spaced. **2.0 MB on disk from a 1.16 GB
+archive** — the whole of Part 30.
+
 ## What this is not
 
 **Not legal advice, not a compliance determination, and not an IEP.** Nothing
@@ -177,14 +238,13 @@ shifted by four bytes and data that inflates to garbage rather than failing.
 
 ## Status
 
-**Built.** The range reader, the section table, the CAML reader, and a CLI over
-Ed Code Part 30.
+**Built.** The range reader, the section table, the CAML reader, obligation
+derivation over all 401 sections of Part 30, the federal join, and a CLI.
 
-**Next.** Obligation derivation over Ed Code (the `aion-doe` extractor needs
-California's vocabulary — `local educational agency`, `SELPA`, `individual with
-exceptional needs`, `IEP team`); the federal/state join through the CFR
-citations the statute already carries; the signed chain; and the applicability
-layer that turns all of it into what binds one SELPA.
+**Next.** The signed chain and change gate over `LAW_SECTION_TBL` effective
+dates, resolving the 178 federal references against `aion-doe`'s derived atoms
+so one duty reads as one duty, and the applicability layer that turns all of it
+into what binds one SELPA rather than what the law says in general.
 
 ## License
 
