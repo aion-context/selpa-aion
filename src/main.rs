@@ -215,11 +215,12 @@ fn main() -> Result<()> {
     };
 
     match cli.command {
+        // Every command that does not read the archive returned above.
         Command::Keygen { .. }
         | Command::Secret { .. }
         | Command::Verify { .. }
-        | Command::Federal { .. } => unreachable!("handled above"),
-        Command::Sweep { .. } => unreachable!("handled above"),
+        | Command::Federal { .. }
+        | Command::Sweep { .. } => unreachable!("handled above"),
         Command::Plan {
             chain: path,
             from_dir,
