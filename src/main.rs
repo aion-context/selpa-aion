@@ -90,6 +90,10 @@ enum Command {
         report: Option<std::path::PathBuf>,
         #[arg(long)]
         outputs: Option<std::path::PathBuf>,
+        /// Sign a version even when nothing moved.
+        #[arg(long)]
+        force: bool,
+        /// Re-read every section instead of only those whose ledger row moved.
         #[arg(long)]
         full: bool,
     },
@@ -225,6 +229,7 @@ fn main() -> Result<()> {
             signing_key,
             report: report_path,
             outputs,
+            force,
             full,
         } => {
             let corpus = corpus_for(from_dir, &cli.biennium)?;
@@ -254,7 +259,7 @@ fn main() -> Result<()> {
                 writeln!(file, "headline<<AION_EOF\n{message}\nAION_EOF")?;
                 Ok(())
             };
-            if changes.is_empty() {
+            if changes.is_empty() && !force {
                 emit(false)?;
                 println!("nothing moved in Part 30 \u{2014} no commit");
                 return Ok(());

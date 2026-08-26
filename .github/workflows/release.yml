@@ -1,0 +1,157 @@
+name: release
+
+# Each signed version becomes a citable URL for what Part 30 required at that
+# version. The chain in the repo is the source of truth; a release is what makes
+# it referable from outside the repo.
+on:
+  push:
+    branches: [main]
+    paths: ['selpa.aion']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: selpa-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - run: cargo build --release --locked
+
+      # Refuse to publish an artifact that does not verify. `verify --json` is
+      # a structured contract so this never greps prose for a version number.
+      - name: verify before publishing
+        id: chain
+        run: |
+          set -euo pipefail
+          ./target/release/selpa-aion verify --json > verdict.json
+          ./target/release/selpa-aion verify > verify.txt
+          jq -r '
+            "version=\(.version)",
+            "effective=\(.latest_effective)",
+            "sections=\(.sections)",
+            "atoms=\(.atoms)",
+            "binding=\(.binding)",
+            "unresolved=\(.unresolved)",
+            "unclassified=\(.unclassified_bearer)",
+            "ambiguous=\(.bearer_ambiguous)",
+            "federal=\(.citing_federal_law)",
+            "digest=\(.bundle_sha256)",
+            "archive=\(.archive)",
+            "tag=chain-v\(.version)"
+          ' verdict.json >> "$GITHUB_OUTPUT"
+
+      # 401 sections as 401 release assets would be unreadable, so they travel
+      # as one archive, built from a glob rather than a list.
+      - name: archive the signed sections
+        run: |
+          set -euo pipefail
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+              --mtime='UTC 1970-01-01' \
+              -czf ed-code-part-30.tar.gz data
+          tar -tzf ed-code-part-30.tar.gz | grep -c '\.json$' > archived.txt
+          echo "archived $(cat archived.txt) sections"
+
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.chain.outputs.tag }}
+          VERSION: ${{ steps.chain.outputs.version }}
+          EFFECTIVE: ${{ steps.chain.outputs.effective }}
+          SECTIONS: ${{ steps.chain.outputs.sections }}
+          ATOMS: ${{ steps.chain.outputs.atoms }}
+          BINDING: ${{ steps.chain.outputs.binding }}
+          UNRESOLVED: ${{ steps.chain.outputs.unresolved }}
+          UNCLASSIFIED: ${{ steps.chain.outputs.unclassified }}
+          AMBIGUOUS: ${{ steps.chain.outputs.ambiguous }}
+          FEDERAL: ${{ steps.chain.outputs.federal }}
+          DIGEST: ${{ steps.chain.outputs.digest }}
+          ARCHIVE: ${{ steps.chain.outputs.archive }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists"
+            exit 0
+          fi
+          {
+            echo "Signed Cal. Educ. Code Part 30 — Special Education Programs, chain version **$VERSION**."
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| latest effective date | \`$EFFECTIVE\` |"
+            echo "| operative sections | $SECTIONS |"
+            echo "| obligation atoms | $ATOMS ($BINDING binding) |"
+            echo "| sections citing federal law | $FEDERAL |"
+            echo "| read from | \`$ARCHIVE\` |"
+            echo "| bundle sha256 | \`$DIGEST\` |"
+            echo
+            echo "### What the derivation could not settle"
+            echo
+            echo "Signed alongside the results, so the artifact never claims a cleaner"
+            echo "read than it achieved."
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| unresolved designator sequences | $UNRESOLVED |"
+            echo "| atoms with an unclassified bearer | $UNCLASSIFIED |"
+            echo "| atoms whose subject named several actors | $AMBIGUOUS |"
+            echo
+            echo '```'
+            cat verify.txt
+            echo '```'
+            echo
+            echo "### Verify this artifact independently"
+            echo
+            echo '```sh'
+            echo "gh release download $TAG --repo $REPO"
+            echo "tar -xzf ed-code-part-30.tar.gz"
+            echo "selpa-aion verify"
+            echo '```'
+            echo
+            echo "\`registry.json\` pins the public key; no private material is published."
+            echo
+            echo "Not legal advice. The Education Code is published by the Legislative"
+            echo "Counsel of California; this is a copy at a pinned archive, and the"
+            echo "official source governs."
+          } > notes.md
+
+          gh release create "$TAG" \
+            --title "Ed Code Part 30 chain v$VERSION — effective $EFFECTIVE" \
+            --notes-file notes.md \
+            selpa.aion \
+            registry.json \
+            ed-code-part-30.tar.gz
+
+          # An archive carrying fewer sections than the chain signed looks
+          # complete and is not, so assert the count against the payload.
+          archived=$(cat archived.txt)
+          if [ "$archived" -ne "$SECTIONS" ]; then
+            echo "::error::archive carries $archived sections, the chain signed $SECTIONS"
+            exit 1
+          fi
+          uploaded=$(gh release view "$TAG" --json assets --jq '.assets | length')
+          if [ "$uploaded" -ne 3 ]; then
+            echo "::error::release $TAG carries $uploaded assets, expected 3"
+            exit 1
+          fi
+          echo "$TAG published with $uploaded assets and $archived sections"
