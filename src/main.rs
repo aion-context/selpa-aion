@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 
 use selpa_aion::leginfo::{self, caml, tables, Archive};
 use selpa_aion::plan::{Corpus, Read};
-use selpa_aion::{chain, obligations, plan, report};
+use selpa_aion::{chain, delta as delta_mod, obligations, plan, report};
 
 #[derive(Parser)]
 #[command(
@@ -108,6 +108,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// What a change did to the obligations, between two captured corpora.
+    ///
+    /// This is bill-impact analysis: a legislative analysis describes intent,
+    /// while a district needs to know which of its duties moved.
+    Delta {
+        #[arg(long)]
+        before: std::path::PathBuf,
+        #[arg(long)]
+        after: std::path::PathBuf,
+        /// Only this section, e.g. `56345`.
+        #[arg(long)]
+        section: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// The federal law Part 30 cites, read out of the signed chain.
     ///
     /// This is the join to `aion-doe`: each entry names a CFR or U.S. Code
@@ -201,6 +216,12 @@ fn main() -> Result<()> {
             chain: path,
             json,
         } => return federal(path, section.as_deref(), *json),
+        Command::Delta {
+            before,
+            after,
+            section,
+            json,
+        } => return delta(before, after, section.as_deref(), *json),
         _ => {}
     }
 
@@ -220,6 +241,7 @@ fn main() -> Result<()> {
         | Command::Secret { .. }
         | Command::Verify { .. }
         | Command::Federal { .. }
+        | Command::Delta { .. }
         | Command::Sweep { .. } => unreachable!("handled above"),
         Command::Plan {
             chain: path,
@@ -497,6 +519,112 @@ fn federal(path: &std::path::Path, section: Option<&str>, json: bool) -> Result<
             record.citation,
             record.federal_refs.join(", ")
         );
+    }
+    Ok(())
+}
+
+/// Derives obligations from one captured corpus.
+fn derive(dir: &std::path::Path, only: Option<&str>) -> Result<Vec<obligations::Atom>> {
+    let sections: Vec<tables::Section> =
+        serde_json::from_slice(&std::fs::read(dir.join("sections.json"))?)?;
+    let wanted = only.map(|number| {
+        if number.ends_with('.') {
+            number.to_string()
+        } else {
+            format!("{number}.")
+        }
+    });
+    let mut atoms = Vec::new();
+    for section in &sections {
+        if wanted
+            .as_ref()
+            .is_some_and(|target| &section.number != target)
+        {
+            continue;
+        }
+        let path = dir.join("text").join(format!("{}xml", section.number));
+        let Ok(raw) = std::fs::read(&path) else {
+            continue;
+        };
+        let content = caml::parse(&raw, &section.citation())?;
+        atoms.extend(obligations::extract(section, &content).0);
+    }
+    Ok(atoms)
+}
+
+#[allow(clippy::too_many_lines)]
+fn delta(
+    before_dir: &std::path::Path,
+    after_dir: &std::path::Path,
+    section: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let before = derive(before_dir, section)?;
+    let after = derive(after_dir, section)?;
+    anyhow::ensure!(
+        !before.is_empty() || !after.is_empty(),
+        "neither corpus yielded an obligation; check the section number"
+    );
+    let delta = delta_mod::compare(&before, &after);
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&delta)?);
+        return Ok(());
+    }
+
+    println!(
+        "{} obligations before, {} after \u{2014} net {:+} binding",
+        before.len(),
+        after.len(),
+        delta.binding_shift()
+    );
+    println!(
+        "  {} added, {} removed, {} changed in place",
+        delta.added.len(),
+        delta.removed.len(),
+        delta.changed.len()
+    );
+    if !delta.added_by_bearer.is_empty() {
+        println!("  gained by : {:?}", delta.added_by_bearer);
+    }
+    if !delta.removed_by_bearer.is_empty() {
+        println!("  lost by   : {:?}", delta.removed_by_bearer);
+    }
+
+    if !delta.changed.is_empty() {
+        println!("\nChanged in place \u{2014} same citation, different duty:");
+        for change in &delta.changed {
+            let mut notes = Vec::new();
+            if let (Some(from), Some(to)) = (change.force_from, change.force_to) {
+                notes.push(format!("{} \u{2192} {}", from.label(), to.label()));
+            }
+            if let (Some(from), Some(to)) = (change.bearer_from, change.bearer_to) {
+                notes.push(format!("{} \u{2192} {}", from.label(), to.label()));
+            }
+            if change.text_changed && notes.is_empty() {
+                notes.push("text".to_string());
+            }
+            println!("  {:<34} {}", change.citation, notes.join("; "));
+        }
+    }
+
+    let mut binding_added: Vec<&obligations::Atom> =
+        delta.added.iter().filter(|a| a.force.binding()).collect();
+    binding_added.sort_by(|a, b| a.citation.cmp(&b.citation));
+    if !binding_added.is_empty() {
+        println!("\nNew binding duties:");
+        for atom in binding_added.iter().take(30) {
+            println!(
+                "  {:<34} {:<9} {:<28} {}",
+                atom.citation,
+                atom.force.label(),
+                atom.bearer.label(),
+                truncate(&atom.text, 62)
+            );
+        }
+        if binding_added.len() > 30 {
+            println!("  \u{2026} {} more", binding_added.len() - 30);
+        }
     }
     Ok(())
 }

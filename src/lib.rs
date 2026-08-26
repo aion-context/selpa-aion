@@ -1,6 +1,7 @@
 pub mod bundle;
 pub mod canon;
 pub mod chain;
+pub mod delta;
 pub mod leginfo;
 pub mod obligations;
 pub mod plan;

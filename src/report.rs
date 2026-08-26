@@ -118,6 +118,13 @@ pub fn markdown(plan: &Plan, changes: &Changes, previous: Option<&Bundle>) -> St
             "A republication or a correction. Reported because it is not nothing, and \
              separated from the amendments because it is not one.\n"
         );
+        let _ = writeln!(
+            out,
+            "> Section digests are taken over the *parsed* text, so a change in how this \
+             program reads the statute produces the same signal as a change upstream. \
+             If this run followed a change to the reader, that is the likelier \
+             explanation, and the two are not distinguishable from the payload alone.\n"
+        );
         for number in corrections.iter().take(40) {
             if let Some(record) = bundle.sections.get(*number) {
                 let _ = writeln!(out, "- **{}**", record.citation);
@@ -305,6 +312,11 @@ mod tests {
         );
         assert!(text.contains("Text changed without a new effective date"));
         assert!(!text.contains("## Sections amended"));
+        assert!(
+            text.contains("change in how this program reads"),
+            "a reader change looks identical to an upstream correction, and the \
+             report must not let someone read it as the Legislature acting"
+        );
     }
 
     #[test]
