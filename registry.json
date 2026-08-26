@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "authors": [
+    {
+      "author_id": 1,
+      "master_key": "7aO35Hx4RYkY3x2d9vXhXLwoG6/K8WmwJIZ5yP3pmDA=",
+      "epochs": [
+        {
+          "epoch": 0,
+          "public_key": "7aO35Hx4RYkY3x2d9vXhXLwoG6/K8WmwJIZ5yP3pmDA=",
+          "active_from_version": 1,
+          "status": "active"
+        }
+      ]
+    }
+  ]
+}

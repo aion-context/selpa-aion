@@ -1,8 +1,11 @@
+use std::io::Write as _;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use selpa_aion::leginfo::{self, caml, tables, Archive};
-use selpa_aion::obligations;
+use selpa_aion::plan::{Corpus, Read};
+use selpa_aion::{chain, obligations, plan, report};
 
 #[derive(Parser)]
 #[command(
@@ -32,6 +35,75 @@ enum Command {
     },
     /// One section, as paragraphs.
     Section { number: String },
+    /// Create a signing identity and pin its public half in the registry.
+    Keygen {
+        #[arg(long, default_value_t = 1)]
+        key: u64,
+        #[arg(long, default_value_t = 1)]
+        author: u64,
+        #[arg(long, default_value = ".keys")]
+        keystore: std::path::PathBuf,
+        #[arg(long, default_value = "registry.json")]
+        registry: std::path::PathBuf,
+        #[arg(long)]
+        print_secret: bool,
+    },
+    /// Print the seed of the key the registry pins, on stdout only.
+    Secret {
+        #[arg(long, default_value_t = 1)]
+        key: u64,
+        #[arg(long, default_value_t = 1)]
+        author: u64,
+        #[arg(long, default_value = ".keys")]
+        keystore: std::path::PathBuf,
+        #[arg(long, default_value = "registry.json")]
+        registry: std::path::PathBuf,
+    },
+    /// What would change. Read-only; writes nothing.
+    Plan {
+        #[arg(long, default_value = "selpa.aion")]
+        chain: std::path::PathBuf,
+        #[arg(long)]
+        from_dir: Option<std::path::PathBuf>,
+        #[arg(long)]
+        full: bool,
+    },
+    /// Read Part 30, derive, sign a new chain version, and verify it.
+    Sync {
+        #[arg(long, default_value = "selpa.aion")]
+        chain: std::path::PathBuf,
+        #[arg(long, default_value = "registry.json")]
+        registry: std::path::PathBuf,
+        #[arg(long, default_value = "data")]
+        data: std::path::PathBuf,
+        #[arg(long)]
+        from_dir: Option<std::path::PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        author: u64,
+        #[arg(long, default_value_t = 1)]
+        key: u64,
+        #[arg(long, default_value = ".keys")]
+        keystore: std::path::PathBuf,
+        #[arg(long, env = "AION_SIGNING_KEY", hide_env_values = true)]
+        signing_key: Option<String>,
+        #[arg(long)]
+        report: Option<std::path::PathBuf>,
+        #[arg(long)]
+        outputs: Option<std::path::PathBuf>,
+        #[arg(long)]
+        full: bool,
+    },
+    /// Check the chain, and that `data/` matches what was signed.
+    Verify {
+        #[arg(long, default_value = "selpa.aion")]
+        chain: std::path::PathBuf,
+        #[arg(long, default_value = "registry.json")]
+        registry: std::path::PathBuf,
+        #[arg(long, default_value = "data")]
+        data: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// Download Part 30 to a directory, for offline work.
     Capture {
         #[arg(long, default_value = "snapshots")]
@@ -71,11 +143,148 @@ fn main() -> Result<()> {
         return sweep(from_dir, *show, *unclassified, bearer.as_deref());
     }
 
-    let archive = Archive::open(&cli.biennium)?;
+    // These never open the archive either.
+    match &cli.command {
+        Command::Keygen {
+            key,
+            author,
+            keystore,
+            registry,
+            print_secret,
+        } => {
+            let seed = chain::keygen(*key, *author, Some(keystore), registry)?;
+            eprintln!(
+                "key {key} generated for author {author}; public half pinned in {}",
+                registry.display()
+            );
+            if *print_secret {
+                println!("{seed}");
+            }
+            return Ok(());
+        }
+        Command::Secret {
+            key,
+            author,
+            keystore,
+            registry,
+        } => {
+            println!(
+                "{}",
+                chain::reveal_secret(*key, *author, Some(keystore.clone()), registry)?
+            );
+            return Ok(());
+        }
+        Command::Verify {
+            chain: path,
+            registry,
+            data,
+            json,
+        } => return verify(path, registry, data, *json),
+        _ => {}
+    }
+
+    // Everything below reads the archive, so it is opened once here — after
+    // the commands that do not need it have already returned.
+    let archive = match &cli.command {
+        Command::Status
+        | Command::Ledger { .. }
+        | Command::Section { .. }
+        | Command::Capture { .. } => Some(Archive::open(&cli.biennium)?),
+        _ => None,
+    };
 
     match cli.command {
+        Command::Keygen { .. } | Command::Secret { .. } | Command::Verify { .. } => {
+            unreachable!("handled above")
+        }
         Command::Sweep { .. } => unreachable!("handled above"),
+        Command::Plan {
+            chain: path,
+            from_dir,
+            full,
+        } => {
+            let corpus = corpus_for(from_dir, &cli.biennium)?;
+            let previous = chain::previous_bundle(&path)?;
+            let built = plan::build(&corpus, &cli.biennium, previous.as_ref(), read_mode(full))?;
+            let changes = plan::compare(&built.bundle, previous.as_ref())?;
+            println!("{}", report::headline(&changes, &built.bundle));
+            println!();
+            println!("{}", report::markdown(&built, &changes, previous.as_ref()));
+            if changes.is_empty() {
+                println!("Nothing moved. A sync would commit nothing.");
+            }
+        }
+        Command::Sync {
+            chain: path,
+            registry,
+            data,
+            from_dir,
+            author,
+            key,
+            keystore,
+            signing_key,
+            report: report_path,
+            outputs,
+            full,
+        } => {
+            let corpus = corpus_for(from_dir, &cli.biennium)?;
+            let previous = chain::previous_bundle(&path)?;
+            let built = plan::build(&corpus, &cli.biennium, previous.as_ref(), read_mode(full))?;
+            let changes = plan::compare(&built.bundle, previous.as_ref())?;
+            let text = report::markdown(&built, &changes, previous.as_ref());
+            if let Some(report_path) = &report_path {
+                if let Some(parent) = report_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                }
+                std::fs::write(report_path, &text)?;
+            }
+            let digest = built.bundle.digest()?;
+            let message = report::headline(&changes, &built.bundle);
+            let emit = |committed: bool| -> Result<()> {
+                let Some(path) = &outputs else { return Ok(()) };
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)?;
+                writeln!(file, "committed={committed}")?;
+                writeln!(file, "severity={}", changes.severity)?;
+                writeln!(file, "bundle_sha256={digest}")?;
+                writeln!(file, "headline<<AION_EOF\n{message}\nAION_EOF")?;
+                Ok(())
+            };
+            if changes.is_empty() {
+                emit(false)?;
+                println!("nothing moved in Part 30 \u{2014} no commit");
+                return Ok(());
+            }
+            plan::write_data(&built, &data)?;
+            let registry_keys = chain::load_registry(&registry)?;
+            let signer = chain::Signer {
+                author,
+                key,
+                keystore_dir: Some(keystore),
+                secret_hex: signing_key,
+            };
+            let version = chain::commit(&path, &built.bundle, &message, &signer, &registry_keys)?;
+            let mismatches = chain::data_matches(&built.bundle, &data)?;
+            anyhow::ensure!(
+                mismatches.is_empty(),
+                "the signed payload and {} disagree: {}",
+                data.display(),
+                mismatches.join("; ")
+            );
+            emit(true)?;
+            println!("{message}");
+            println!(
+                "signed version {version} of {} \u{2014} bundle {}",
+                path.display(),
+                &digest[..16]
+            );
+        }
         Command::Capture { out } => {
+            let archive = archive.as_ref().expect("opened above");
             let part = archive.part(leginfo::EDC, leginfo::SPECIAL_EDUCATION)?;
             std::fs::create_dir_all(out.join("text"))?;
             std::fs::write(
@@ -103,6 +312,7 @@ fn main() -> Result<()> {
             println!("captured {total} sections to {}", out.display());
         }
         Command::Status => {
+            let archive = archive.as_ref().expect("opened above");
             let identity = archive.identity();
             let (cost, total) = archive.section_table_cost();
             println!("{}", archive.name);
@@ -128,6 +338,7 @@ fn main() -> Result<()> {
             );
         }
         Command::Ledger { since, limit } => {
+            let archive = archive.as_ref().expect("opened above");
             let part = archive.part(leginfo::EDC, leginfo::SPECIAL_EDUCATION)?;
             let mut rows: Vec<_> = part
                 .values()
@@ -159,6 +370,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Section { number } => {
+            let archive = archive.as_ref().expect("opened above");
             let part = archive.part(leginfo::EDC, leginfo::SPECIAL_EDUCATION)?;
             let key = if number.ends_with('.') {
                 number.clone()
@@ -199,6 +411,88 @@ fn main() -> Result<()> {
 
 /// The full designator path, never just the last token: `(d)(1)` filed as
 /// `(1)` reads as belonging to whatever subdivision came before it.
+fn corpus_for(from_dir: Option<std::path::PathBuf>, biennium: &str) -> Result<Corpus> {
+    match from_dir {
+        Some(dir) => Ok(Corpus::dir(dir)),
+        None => Corpus::live(biennium),
+    }
+}
+
+fn read_mode(full: bool) -> Read {
+    if full {
+        Read::Full
+    } else {
+        Read::Incremental
+    }
+}
+
+fn verify(
+    path: &std::path::Path,
+    registry: &std::path::Path,
+    data: &std::path::Path,
+    json: bool,
+) -> Result<()> {
+    let registry_keys = chain::load_registry(registry)?;
+    let verification = chain::verify(path, &registry_keys)?;
+    let bundle = chain::previous_bundle(path)?
+        .ok_or_else(|| anyhow::anyhow!("{} has no payload", path.display()))?;
+    let mismatches = chain::data_matches(&bundle, data)?;
+
+    if json {
+        let verdict = serde_json::json!({
+            "chain": path.display().to_string(),
+            "valid": verification.is_valid && mismatches.is_empty(),
+            "chain_valid": verification.is_valid,
+            "data_matches": mismatches.is_empty(),
+            "version": verification.version_count,
+            "law": "Cal. Educ. Code Part 30",
+            "latest_effective": bundle.latest_effective,
+            "bundle_sha256": bundle.digest()?,
+            "substance_sha256": bundle.substance_digest()?,
+            "archive": bundle.archive.name,
+            "sections": bundle.totals.sections,
+            "paragraphs": bundle.totals.paragraphs,
+            "atoms": bundle.totals.atoms,
+            "binding": bundle.totals.binding,
+            "unresolved": bundle.totals.unresolved,
+            "unclassified_bearer": bundle.totals.unclassified_bearer,
+            "bearer_ambiguous": bundle.totals.bearer_ambiguous,
+            "citing_federal_law": bundle.totals.citing_federal_law,
+            "errors": verification.errors,
+            "mismatches": mismatches,
+        });
+        println!("{}", serde_json::to_string_pretty(&verdict)?);
+        if verification.is_valid && mismatches.is_empty() {
+            return Ok(());
+        }
+        std::process::exit(1);
+    }
+
+    anyhow::ensure!(
+        verification.is_valid,
+        "chain {} is not valid: {:?}",
+        path.display(),
+        verification.errors
+    );
+    anyhow::ensure!(
+        mismatches.is_empty(),
+        "{} does not match the signed payload: {}",
+        data.display(),
+        mismatches.join("; ")
+    );
+    println!(
+        "{} verified \u{2014} chain version {}, Ed Code Part 30 as of {}, {} sections, \
+         {} obligations, bundle {}",
+        path.display(),
+        verification.version_count,
+        bundle.latest_effective,
+        bundle.totals.sections,
+        bundle.totals.atoms,
+        &bundle.digest()?[..16]
+    );
+    Ok(())
+}
+
 #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
 fn sweep(
     from_dir: &std::path::Path,

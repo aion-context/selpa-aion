@@ -188,6 +188,48 @@ Cal. Educ. Code § 56043(f)(2)   MUST   individual with exceptional needs  34 CF
 Each of those federal sections is already read, derived and signed by
 `aion-doe`. One duty, two halves, and the state half names the federal one.
 
+## The signed chain
+
+```sh
+selpa-aion keygen --key 1 --author 1 --keystore .keys --registry registry.json
+selpa-aion plan                      # what would change; writes nothing
+selpa-aion sync --report out/CHANGES.md
+selpa-aion verify
+```
+
+```
+Ed Code Part 30 genesis — 401 sections, 1932 obligations as of 2026-07-09
+signed version 1 of selpa.aion — bundle 4a4fa08945928ca8
+selpa.aion verified — chain version 1, Ed Code Part 30 as of 2026-07-09,
+  401 sections, 1932 obligations, bundle 4a4fa08945928ca8
+```
+
+**The archive is rebuilt every morning whether or not a word of law changed.**
+That is the trap the whole design is shaped around — the same one
+`fedramp-aion` hits with a marketplace export rewritten nightly. So the
+archive's identity is *recorded* in the payload and is never the gate: the
+gate is the section ledger, and a run that finds no section moved commits
+nothing, leaving the recorded identity as the one that actually produced the
+text. A live incremental sync against a freshly rebuilt archive takes **6.5
+seconds, reads no section, and signs nothing.**
+
+Severity separates two things a digest cannot:
+
+| severity | meaning |
+|---|---|
+| `major` | a section's **effective date** moved, or one was added or removed — the Legislature acted |
+| `minor` | a section's **text** moved with no new effective date — a correction or republication |
+| `metadata` | the archive was rebuilt and nothing in Part 30 moved |
+
+Calling a correction an amendment would say the Legislature acted when it did
+not, so the report keeps them in separate sections and names the bill —
+`Amended by Stats. 2025, Ch. 579, Sec. 3. (SB 373)` — for the ones that are.
+
+Incremental runs re-read a section only when its ledger row moved and carry the
+rest forward from the previous signed version, and say how many they carried. A
+correction that changed text without touching the ledger is invisible until the
+next `--full` read — the same trade `aion-doe` makes, for the same reason.
+
 ## Working offline
 
 ```sh
@@ -213,7 +255,10 @@ Education, or any SELPA.
 
 **A signature proves provenance, not correctness.** The chain proves what this
 program read from a pinned archive and who signed for it. It does not prove the
-reading was right or that an obligation was correctly resolved for an entity.
+reading was right, that the derived obligations are complete, or that a bearer
+was correctly identified — 38.2% of subjects are unclassified and 12.9% name
+more than one actor, and both figures are inside the signed payload precisely so
+the artifact cannot be read as an authoritative index of California law.
 
 **California's regulations are missing, and they matter.** 5 CCR §§ 3000–3089
 implement special education between the Education Code and actual practice.
@@ -239,12 +284,14 @@ shifted by four bytes and data that inflates to garbage rather than failing.
 ## Status
 
 **Built.** The range reader, the section table, the CAML reader, obligation
-derivation over all 401 sections of Part 30, the federal join, and a CLI.
+derivation over all 401 sections, the federal join, and the signed chain with
+incremental change detection over `LAW_SECTION_TBL` effective dates. 104 tests,
+no network.
 
-**Next.** The signed chain and change gate over `LAW_SECTION_TBL` effective
-dates, resolving the 178 federal references against `aion-doe`'s derived atoms
-so one duty reads as one duty, and the applicability layer that turns all of it
-into what binds one SELPA rather than what the law says in general.
+**Next.** Resolving the federal references against `aion-doe`'s derived atoms so
+one duty reads as one duty rather than two half-descriptions; CI on a schedule
+and releases, as the siblings have; and the applicability layer that turns all
+of it into *what binds this SELPA* rather than what the law says in general.
 
 ## License
 

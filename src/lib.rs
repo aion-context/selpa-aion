@@ -1,3 +1,9 @@
+pub mod bundle;
+pub mod canon;
+pub mod chain;
 pub mod leginfo;
 pub mod obligations;
+pub mod plan;
 pub mod remote_zip;
+pub mod report;
+pub mod severity;
