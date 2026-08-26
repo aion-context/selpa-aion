@@ -49,9 +49,10 @@ impl Delta {
 
     /// Net change in binding duties — the number a district actually feels.
     pub fn binding_shift(&self) -> i64 {
-        let added = self.added.iter().filter(|a| a.force.binding()).count() as i64;
-        let removed = self.removed.iter().filter(|a| a.force.binding()).count() as i64;
-        added - removed
+        let binding = |atoms: &[Atom]| -> i64 {
+            i64::try_from(atoms.iter().filter(|a| a.force.binding()).count()).unwrap_or(i64::MAX)
+        };
+        binding(&self.added) - binding(&self.removed)
     }
 }
 
