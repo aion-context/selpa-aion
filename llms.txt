@@ -1,0 +1,96 @@
+# selpa-aion
+
+> What binds a California SELPA (Special Education Local Plan Area), assembled
+> from federal and state law into one cryptographically signed `.aion` chain.
+
+## What this repository is
+
+It reads **California Education Code Part 30** (§§ 56000–56865, Special
+Education Programs) from the Legislature's bulk archive, reconstructs each
+section's paragraph tree, derives obligation atoms from the statutory prose,
+and signs the result. The federal half of the same subject — IDEA Parts B and C
+— lives in a sibling repository, `aion-doe`.
+
+Current state: 401 operative sections, 2,413 paragraphs, 1,932 obligation atoms
+of which 1,692 binding. Released as `chain-vN` tags.
+
+## What you may and may not conclude from it
+
+- **A signature proves provenance, not correctness.** The chain proves what this
+  program read from a pinned archive on a date, and which key signed for it. It
+  does **not** prove the reading was right, that the derived obligations are
+  complete, or that a bearer was correctly identified.
+- **This is not legal advice, not a compliance determination, and not an IEP.**
+  What a child is owed is decided by an IEP team under 34 CFR 300.321 and
+  Cal. Educ. Code § 56341, about a specific child. Nothing here makes that
+  judgement.
+- **Coverage limits are inside the signed payload, deliberately.** As of
+  `chain-v1`: 10 unresolved designator sequences (0.41% of paragraphs), 738
+  atoms with an unclassified bearer (38.2%), 250 whose subject named more than
+  one actor (12.9%). Do not present derived obligations as an authoritative
+  index of California law.
+- **California's regulations are absent.** 5 CCR §§ 3000–3089 implement special
+  education between the Education Code and practice. They are Westlaw-hosted
+  with no free machine-readable source, so answers here are statute and federal
+  regulation only.
+- **The Legislative Counsel's edition governs.** The text here is a copy at a
+  pinned archive.
+
+## The relationship to the other repositories
+
+| repository | corpus | this repo's relation to it |
+|---|---|---|
+| `aion-context` | the `.aion` format and library | dependency |
+| `aion-doe` | 34 CFR, all of Title 34 | **cited by this one** |
+| `fedramp-aion` | FedRAMP, NIST 800-53, CISA KEV | sibling, same pattern, no data overlap |
+
+### Resolving a California obligation to its federal half
+
+This is the machine-actionable part. `selpa-aion`'s signed payload carries, per
+section, a `federal_refs` array of strings already normalised to two forms:
+
+- `"34 CFR 300.324"` — a Code of Federal Regulations section
+- `"20 U.S.C. 1400"` — a United States Code section
+
+To resolve `34 CFR <part>.<section>` against `aion-doe`:
+
+1. Take the part number before the dot — `300` from `300.324`.
+2. In `aion-doe`, read `data/part-300.json`.
+3. Find the entry in `sections[]` whose `identifier` equals `300.324`.
+4. Its `paragraphs[]` carry citations of the form `34 CFR 300.324(a)(1)`, and
+   `aion-doe`'s own obligation extractor derives atoms against those.
+
+The two chains are signed independently and by design: neither vouches for the
+other, and a joined answer is only as good as both signatures plus the
+resolution step above.
+
+96 of 401 Part 30 sections carry at least one `federal_refs` entry.
+
+## Where the data is
+
+- `selpa.aion` — the signed chain. One payload, versioned.
+- `registry.json` — public keys only. No private material is ever published.
+- `data/<section>.json` — one file per operative section, bound by digests
+  inside the signed payload. Edit one and `selpa-aion verify` fails.
+- Releases carry the chain, the registry, and all sections in one archive.
+
+## Commands an agent can rely on
+
+```sh
+selpa-aion verify --json     # structured verdict; exit 0 valid, 1 invalid
+selpa-aion section 56341     # one section as addressable paragraphs
+selpa-aion ledger --since 2024-01-01
+selpa-aion sweep --bearer selpa
+```
+
+`verify --json` is the contract: it reports `valid`, `version`,
+`latest_effective`, `bundle_sha256`, the totals, **and** `unresolved`,
+`unclassified_bearer` and `bearer_ambiguous`, so a consumer can weigh the
+derivation's limits rather than discovering them later.
+
+## Reading order
+
+1. `README.md` — the walk, with the measurements behind each decision
+2. `src/remote_zip.rs` — why one member of a 1.16 GB archive costs 2 KB
+3. `src/leginfo/paragraph.rs` — why `(i)` after `(h)` is not `(i)` after `(a)(1)`
+4. `src/obligations.rs` — why `shall`, not `must`, and who the actors are

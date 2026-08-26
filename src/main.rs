@@ -108,6 +108,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The federal law Part 30 cites, read out of the signed chain.
+    ///
+    /// This is the join to `aion-doe`: each entry names a CFR or U.S. Code
+    /// section that the California statute points at in its own text.
+    Federal {
+        /// One section, e.g. `56341`. Omit for all of them.
+        section: Option<String>,
+        #[arg(long, default_value = "selpa.aion")]
+        chain: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// Download Part 30 to a directory, for offline work.
     Capture {
         #[arg(long, default_value = "snapshots")]
@@ -184,6 +196,11 @@ fn main() -> Result<()> {
             data,
             json,
         } => return verify(path, registry, data, *json),
+        Command::Federal {
+            section,
+            chain: path,
+            json,
+        } => return federal(path, section.as_deref(), *json),
         _ => {}
     }
 
@@ -198,9 +215,10 @@ fn main() -> Result<()> {
     };
 
     match cli.command {
-        Command::Keygen { .. } | Command::Secret { .. } | Command::Verify { .. } => {
-            unreachable!("handled above")
-        }
+        Command::Keygen { .. }
+        | Command::Secret { .. }
+        | Command::Verify { .. }
+        | Command::Federal { .. } => unreachable!("handled above"),
         Command::Sweep { .. } => unreachable!("handled above"),
         Command::Plan {
             chain: path,
@@ -416,6 +434,72 @@ fn main() -> Result<()> {
 
 /// The full designator path, never just the last token: `(d)(1)` filed as
 /// `(1)` reads as belonging to whatever subdivision came before it.
+/// The federal law each section cites, read from the signed payload rather
+/// than re-derived — so what a consumer joins on is what was signed.
+fn federal(path: &std::path::Path, section: Option<&str>, json: bool) -> Result<()> {
+    let bundle = chain::previous_bundle(path)?
+        .ok_or_else(|| anyhow::anyhow!("{} has no payload", path.display()))?;
+
+    let wanted = section.map(|number| {
+        if number.ends_with('.') {
+            number.to_string()
+        } else {
+            format!("{number}.")
+        }
+    });
+    let mut rows: Vec<(&String, &selpa_aion::bundle::SectionRecord)> = bundle
+        .sections
+        .iter()
+        .filter(|(number, record)| {
+            !record.federal_refs.is_empty()
+                && wanted.as_ref().is_none_or(|target| *number == target)
+        })
+        .collect();
+    rows.sort_by_key(|(number, _)| selpa_aion::bundle::sort_key(number));
+
+    if let Some(target) = &wanted {
+        anyhow::ensure!(
+            bundle.sections.contains_key(target),
+            "Cal. Educ. Code \u{a7} {} is not an operative section of Part 30",
+            target.trim_end_matches('.')
+        );
+    }
+
+    if json {
+        let payload = serde_json::json!({
+            "chain": path.display().to_string(),
+            "bundle_sha256": bundle.digest()?,
+            "latest_effective": bundle.latest_effective,
+            "resolves_against": "https://github.com/aion-context/aion-doe",
+            "sections": rows.iter().map(|(number, record)| serde_json::json!({
+                "section": number.trim_end_matches('.'),
+                "citation": record.citation,
+                "effective": record.effective,
+                "federal_refs": record.federal_refs,
+            })).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+
+    println!(
+        "{} section(s) of Ed Code Part 30 cite federal law, from signed bundle {}",
+        rows.len(),
+        &bundle.digest()?[..16]
+    );
+    println!(
+        "resolve these against aion-doe: 34 CFR <part>.<section> \u{2192} data/part-<part>.json\n"
+    );
+    for (_, record) in &rows {
+        println!(
+            "  {:<34} {}",
+            record.citation,
+            record.federal_refs.join(", ")
+        );
+    }
+    Ok(())
+}
+
 fn corpus_for(from_dir: Option<std::path::PathBuf>, biennium: &str) -> Result<Corpus> {
     match from_dir {
         Some(dir) => Ok(Corpus::dir(dir)),

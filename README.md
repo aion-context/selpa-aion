@@ -10,12 +10,42 @@ assembled from federal and state law into one cryptographically signed
 > prose. A signature here proves what was read and who signed for it, never
 > that the reading was right. See [What this is not](#what-this-is-not).
 
-The sibling of [`aion-doe`](https://github.com/aion-context/aion-doe) and
-[`fedramp-aion`](https://github.com/aion-context/fedramp-aion), and different
-from both in one way that shapes everything: those answer *what does this
-programme require*. A SELPA is an **entity**, so this answers **what binds
-this one** — which means the applicability layer is the product, not an
-afterthought.
+Different from its siblings in one way that shapes everything: those answer
+*what does this programme require*. A SELPA is an **entity**, so this answers
+**what binds this one** — which means the applicability layer is the product,
+not an afterthought.
+
+## The family
+
+Three repositories, one pattern: watch an authoritative machine-readable
+source, detect *real* change, and emit a signed `.aion` chain that says what
+was required on a date and who signed for it.
+
+| repository | corpus | pin | change gate |
+|---|---|---|---|
+| [`fedramp-aion`](https://github.com/aion-context/fedramp-aion) | FedRAMP rules, package schemas, marketplace, NIST 800-53, CISA KEV | upstream commit SHA | content digest, with volatile fields projected away |
+| [`aion-doe`](https://github.com/aion-context/aion-doe) | **34 CFR** — all of Title 34, Education | eCFR **date** (byte-stable) | eCFR's own amendment ledger |
+| [`selpa-aion`](https://github.com/aion-context/selpa-aion) | **Cal. Educ. Code Part 30** — special education | leginfo biennium archive | `LAW_SECTION_TBL` effective dates |
+
+All three are built on [`aion-context`](https://github.com/aion-context/aion-context),
+which defines the `.aion` format.
+
+**They are not independent.** `selpa-aion` and `aion-doe` describe two halves of
+the same duties, and the statute makes the connection itself — Cal. Educ. Code
+§ 56341(c) cites *"Sections 300.308 and 300.310 of Title 34 of the Code of
+Federal Regulations"* in its own text. 96 of Part 30's 401 sections cite federal
+law by number, and those citations are carried inside `selpa-aion`'s signed
+payload so the join is signed rather than re-derived by whoever reads it.
+
+```
+                       aion-context  (the .aion format)
+                              │
+        ┌─────────────────────┼─────────────────────┐
+        │                     │                     │
+  fedramp-aion           aion-doe  ◄────cites──  selpa-aion
+   (federal cloud      (34 CFR, incl.            (Cal. Educ. Code
+    authorization)      IDEA Parts B & C)         Part 30)
+```
 
 ## The stack a SELPA actually sits under
 
@@ -229,6 +259,34 @@ Incremental runs re-read a section only when its ledger row moved and carry the
 rest forward from the previous signed version, and say how many they carried. A
 correction that changed text without touching the ledger is invisible until the
 next `--full` read — the same trade `aion-doe` makes, for the same reason.
+
+## Resolving a duty to its federal half
+
+The join is reachable from the signed chain, not only from prose:
+
+```sh
+selpa-aion federal 56341
+```
+```
+1 section(s) of Ed Code Part 30 cite federal law, from signed bundle 4a4fa08945928ca8
+resolve these against aion-doe: 34 CFR <part>.<section> → data/part-<part>.json
+
+  Cal. Educ. Code § 56341    20 U.S.C. 1400, 34 CFR 300.308, 34 CFR 300.310
+```
+
+Take the part before the dot, read `data/part-300.json` in
+[`aion-doe`](https://github.com/aion-context/aion-doe), and find the entry in
+`sections[]` whose `identifier` matches:
+
+```
+34 CFR 300.308  Additional group members.        5 paragraphs
+34 CFR 300.310  Observation.                     5 paragraphs
+```
+
+`--json` emits the same thing machine-readably, with the bundle digest it came
+from. The two chains are signed independently and by design: **neither vouches
+for the other**, and a joined answer is only as good as both signatures plus
+that resolution step.
 
 ## Working offline
 
