@@ -293,7 +293,11 @@ mod tests {
         let before = bundle("\"a\"", &[("56341.", "aa", "2007-10-10")]);
         let corrected = bundle("\"b\"", &[("56341.", "bb", "2007-10-10")]);
         let amended = bundle("\"b\"", &[("56341.", "bb", "2026-01-01")]);
-        assert!(corrected.newly_effective(&before).is_empty());
+        let newly = corrected.newly_effective(&before);
+        assert!(
+            newly.is_empty(),
+            "a correction must not make anything newly effective: {newly:?}"
+        );
         assert_eq!(corrected.sections_that_moved(&before), vec!["56341."]);
         assert_eq!(amended.newly_effective(&before), vec!["56341."]);
     }

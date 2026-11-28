@@ -624,7 +624,8 @@ mod tests {
 
     #[test]
     fn prose_without_a_federal_citation_yields_none() {
-        assert!(federal_refs("The team shall meet annually.").is_empty());
+        let refs = federal_refs("The team shall meet annually.");
+        assert!(refs.is_empty(), "no federal reference expected: {refs:?}");
     }
 
     #[test]
@@ -654,7 +655,7 @@ mod tests {
              identified by an assessment.",
         )]);
         let (atoms, coverage) = extract(&section("Amended by Stats."), &c);
-        assert!(atoms.is_empty());
+        assert!(atoms.is_empty(), "expected empty, got {atoms:?}");
         assert_eq!(coverage.definitions_skipped, 1);
     }
 
