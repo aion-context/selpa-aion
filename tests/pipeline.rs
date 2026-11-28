@@ -153,9 +153,11 @@ fn genesis_signs_the_part_and_verifies() {
     let bundle = chain::previous_bundle(&repo.chain()).unwrap().unwrap();
     assert_eq!(bundle.totals.sections, 2);
     assert_eq!(bundle.latest_effective, "2020-01-01");
-    assert!(chain::data_matches(&bundle, &repo.data())
-        .unwrap()
-        .is_empty());
+    let mismatches = chain::data_matches(&bundle, &repo.data()).unwrap();
+    assert!(
+        mismatches.is_empty(),
+        "data/ differs from the signed bundle: {mismatches:?}"
+    );
 }
 
 #[test]

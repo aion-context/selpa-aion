@@ -204,7 +204,11 @@ mod tests {
                 "Cal. Educ. Code \u{a7} 56341(b)(2)",
             ]
         );
-        assert!(content.irregularities.is_empty());
+        assert!(
+            content.irregularities.is_empty(),
+            "expected empty, got {:?}",
+            content.irregularities
+        );
     }
 
     #[test]
@@ -265,7 +269,11 @@ mod tests {
             content.paragraphs[3].citation,
             "Cal. Educ. Code \u{a7} 56341(d)(1)"
         );
-        assert!(content.irregularities.is_empty());
+        assert!(
+            content.irregularities.is_empty(),
+            "expected empty, got {:?}",
+            content.irregularities
+        );
     }
 
     #[test]
@@ -289,7 +297,11 @@ mod tests {
         let xml = b"<caml:Content><p>This section shall become inoperative.</p></caml:Content>";
         let content = parse(xml, CITE).unwrap();
         assert_eq!(content.paragraphs[0].citation, CITE);
-        assert!(content.paragraphs[0].path.is_empty());
+        assert!(
+            content.paragraphs[0].path.is_empty(),
+            "expected empty, got {:?}",
+            content.paragraphs[0].path
+        );
     }
 
     #[test]
